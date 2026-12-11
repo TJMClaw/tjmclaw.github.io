@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Authorization Callback</title>
+<style>
+  body{font-family:system-ui,-apple-system,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;color:#222}
+  .box{background:#f4f4f6;border:1px solid #ddd;border-radius:8px;padding:12px;word-break:break-all;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+  button{margin:12px 8px 0 0;padding:10px 16px;font-size:15px;border:0;border-radius:6px;background:#2563eb;color:#fff;cursor:pointer}
+  .err{color:#b91c1c}
+  .muted{color:#666;font-size:14px}
+</style>
+</head>
+<body>
+<h2 id="status">Authorization result</h2>
+<p id="msg" class="muted"></p>
+<h3>Authorization code</h3>
+<div id="code" class="box">(none)</div>
+<button id="copyCode" type="button">Copy code</button>
+<h3>Full redirect URL</h3>
+<div id="url" class="box"></div>
+<button id="copyUrl" type="button">Copy redirect URL</button>
+<script>
+(function () {
+  var p = new URLSearchParams(location.search);
+  var code = p.get('code');
+  var state = p.get('state');
+  var error = p.get('error');
+  var desc = p.get('error_description');
+  document.getElementById('url').textContent = location.href;
+  if (code) {
+    document.getElementById('code').textContent = code;
+    document.getElementById('msg').textContent = 'Success. Copy the code or the full redirect URL and paste it back in chat.' + (state ? ' (state: ' + state + ')' : '');
+  } else if (error) {
+    document.getElementById('status').textContent = 'Authorization failed';
+    document.getElementById('status').className = 'err';
+    document.getElementById('msg').textContent = 'Error: ' + error + (desc ? ' - ' + desc : '');
+  } else {
+    document.getElementById('msg').textContent = 'No code found in the URL. Copy the full redirect URL below and paste it back in chat.';
+  }
+  function copy(text, btn) {
+    var done = function () { var t = btn.textContent; btn.textContent = 'Copied!'; setTimeout(function () { btn.textContent = t; }, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallback(text); done(); });
+    } else { fallback(text); done(); }
+  }
+  function fallback(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+  document.getElementById('copyCode').addEventListener('click', function () { copy(code || '', this); });
+  document.getElementById('copyUrl').addEventListener('click', function () { copy(location.href, this); });
+})();
+</script>
+</body>
+</html>
