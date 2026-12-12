@@ -278,10 +278,12 @@
     return points;
   }
 
-  function swing() {
+  function swing(powerPercent) {
     if (animating || finished) return;
     const club = selectedClub();
-    const power = Number(powerInput.value) / 100;
+    const chosen = typeof powerPercent === "number" ? powerPercent : Number(powerInput.value);
+    const power = Math.max(20, Math.min(100, chosen)) / 100;
+    powerInput.value = String(Math.round(power * 100));
     const lie = lieAt(ball.x, ball.y);
     let carry = club.carry * power;
     if (lie === "rough") carry *= 0.82;
@@ -365,7 +367,7 @@
     animating = false;
     trail = [];
     powerInput.value = "85";
-    resultEl.textContent = "Aim, set the power, and swing. This hole uses sample terrain.";
+    resultEl.textContent = "Aim, start live swing, and swing for real. This hole uses sample terrain.";
     renderClubs();
     updateHud();
     draw();
@@ -385,7 +387,162 @@
     updateHud();
     draw();
   });
-  swingBtn.addEventListener("click", swing);
+  swingBtn.addEventListener("click", () => swing());
+
+  const cameraEl = document.getElementById("camera");
+  const liveStatus = document.getElementById("liveStatus");
+  const startLiveBtn = document.getElementById("startLive");
+  const flipCameraBtn = document.getElementById("flipCamera");
+  const sampleCanvas = document.createElement("canvas");
+  sampleCanvas.width = 64;
+  sampleCanvas.height = 84;
+  const sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+
+  let cameraStream = null;
+  let facingMode = "user";
+  let previousFrame = null;
+  let watching = false;
+  let cameraReadyAt = 0;
+  let quietBeforeArm = 0;
+  let swingArmed = false;
+  let swingPeak = 0;
+  let quietFrames = 0;
+  let cooldownUntil = 0;
+  let motionArmed = false;
+  let motionPeak = 0;
+  let lastMotion = 0;
+  let motionArmedAt = 0;
+
+  function setLiveStatus(text) {
+    liveStatus.textContent = text;
+  }
+
+  function playLiveSwing(power, source) {
+    if (performance.now() < cooldownUntil || animating || finished) return;
+    cooldownUntil = performance.now() + 1800;
+    const rounded = Math.round(Math.max(20, Math.min(100, power)));
+    setLiveStatus(source + " detected. Power " + rounded + "%.");
+    swing(rounded);
+  }
+
+  function frameMotion() {
+    if (!watching || cameraEl.readyState < 2) {
+      requestAnimationFrame(frameMotion);
+      return;
+    }
+    sampleCtx.drawImage(cameraEl, 0, 0, sampleCanvas.width, sampleCanvas.height);
+    const frame = sampleCtx.getImageData(0, 0, sampleCanvas.width, sampleCanvas.height).data;
+    if (previousFrame) {
+      let total = 0;
+      for (let i = 0; i < frame.length; i += 4) {
+        const now = frame[i] * 0.3 + frame[i + 1] * 0.59 + frame[i + 2] * 0.11;
+        const before = previousFrame[i] * 0.3 + previousFrame[i + 1] * 0.59 + previousFrame[i + 2] * 0.11;
+        total += Math.abs(now - before);
+      }
+      const score = total / (frame.length / 4);
+      if (!swingArmed && score < 8) quietBeforeArm += 1;
+      else if (!swingArmed && score >= 8) quietBeforeArm = 0;
+
+      const ready = performance.now() >= cameraReadyAt && quietBeforeArm >= 8;
+      if (!swingArmed && ready && score > 16 && performance.now() >= cooldownUntil && !animating && !finished) {
+        swingArmed = true;
+        swingPeak = score;
+        quietFrames = 0;
+        quietBeforeArm = 0;
+        setLiveStatus("Swing started. Follow through.");
+      } else if (swingArmed) {
+        swingPeak = Math.max(swingPeak, score);
+        if (score < 9) quietFrames += 1;
+        else quietFrames = 0;
+        if (quietFrames >= 4 || swingPeak > 0 && quietFrames >= 3) {
+          const power = 32 + Math.min(68, swingPeak * 1.8);
+          swingArmed = false;
+          quietFrames = 0;
+          playLiveSwing(power, "Camera swing");
+        }
+      }
+    }
+    previousFrame = new Uint8ClampedArray(frame);
+    requestAnimationFrame(frameMotion);
+  }
+
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setLiveStatus("This browser cannot open the camera. Swing on screen still works.");
+      return false;
+    }
+    if (cameraStream) {
+      cameraStream.getTracks().forEach((track) => track.stop());
+    }
+    try {
+      cameraStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: facingMode, width: { ideal: 480 }, height: { ideal: 640 } },
+      });
+      cameraEl.srcObject = cameraStream;
+      await cameraEl.play();
+      previousFrame = null;
+      watching = true;
+      cameraReadyAt = performance.now() + 1500;
+      quietBeforeArm = 0;
+      swingArmed = false;
+      setLiveStatus("Camera is on. Stand still in view, then swing. A faster swing hits farther.");
+      return true;
+    } catch (error) {
+      watching = false;
+      setLiveStatus("Camera permission was not granted. You can swing the phone, or use Swing on screen.");
+      return false;
+    }
+  }
+
+  function onMotion(event) {
+    const reading = event.accelerationIncludingGravity || event.acceleration;
+    if (!reading) return;
+    const magnitude = Math.hypot(reading.x || 0, reading.y || 0, reading.z || 0);
+    const change = Math.abs(magnitude - lastMotion);
+    lastMotion = magnitude;
+    const force = Math.max(magnitude, change * 2);
+    if (!motionArmed && force > 18 && performance.now() >= cooldownUntil && !animating && !finished) {
+      motionArmed = true;
+      motionPeak = force;
+      motionArmedAt = performance.now();
+      setLiveStatus("Phone swing started.");
+      return;
+    }
+    if (!motionArmed) return;
+    motionPeak = Math.max(motionPeak, force);
+    if (force < 13 || performance.now() - motionArmedAt > 900) {
+      const power = 30 + Math.min(70, (motionPeak - 16) * 4);
+      motionArmed = false;
+      playLiveSwing(power, "Phone swing");
+    }
+  }
+
+  async function startLive() {
+    startLiveBtn.disabled = true;
+    if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+      try {
+        const permission = await DeviceMotionEvent.requestPermission();
+        if (permission === "granted") window.addEventListener("devicemotion", onMotion);
+      } catch (error) {
+        setLiveStatus("Phone motion permission was not granted.");
+      }
+    } else if (typeof DeviceMotionEvent !== "undefined") {
+      window.addEventListener("devicemotion", onMotion);
+    }
+    const cameraOn = await startCamera();
+    startLiveBtn.disabled = false;
+    startLiveBtn.textContent = cameraOn ? "Live swing on" : "Start live swing";
+  }
+
+  startLiveBtn.addEventListener("click", startLive);
+  flipCameraBtn.addEventListener("click", async () => {
+    facingMode = facingMode === "user" ? "environment" : "user";
+    cameraEl.style.transform = facingMode === "user" ? "scaleX(-1)" : "none";
+    if (cameraStream && watching) await startCamera();
+    else setLiveStatus("The camera is not on. Tap Start live swing, then flip the camera.");
+  });
+  requestAnimationFrame(frameMotion);
   document.getElementById("reset").addEventListener("click", reset);
 
   canvas.addEventListener("pointerdown", (event) => {
