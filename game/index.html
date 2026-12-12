@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Home Hole</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="eyebrow">Sample terrain</p>
+        <h1>Home Hole</h1>
+      </div>
+      <button id="reset" type="button">New round</button>
+    </header>
+
+    <section class="scoreboard" aria-live="polite">
+      <div><span>Hole</span><strong id="holeLabel">1 · Par 4</strong></div>
+      <div><span>Strokes</span><strong id="strokes">0</strong></div>
+      <div><span>To pin</span><strong id="toPin">340 yd</strong></div>
+      <div><span>Lie</span><strong id="lie">Tee</strong></div>
+    </section>
+
+    <canvas id="course" width="390" height="370" aria-label="Golf hole"></canvas>
+
+    <p id="result" class="result">Aim, set the power, and swing. This hole uses sample terrain.</p>
+
+    <section class="controls">
+      <div class="aim-row">
+        <button id="aimLeft" type="button" aria-label="Aim left">Aim left</button>
+        <p id="aimLabel">Aim: at the pin</p>
+        <button id="aimRight" type="button" aria-label="Aim right">Aim right</button>
+      </div>
+
+      <label class="power">
+        Power <strong id="powerLabel">85%</strong>
+        <input id="power" type="range" min="20" max="100" value="85">
+      </label>
+
+      <button id="swing" type="button" class="swing">Swing</button>
+      <div id="clubs" class="clubs" role="group" aria-label="Clubs"></div>
+    </section>
+  </main>
+  <script src="game.js"></script>
+</body>
+</html>
