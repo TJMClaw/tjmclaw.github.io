@@ -53,6 +53,22 @@
       <button id="swing" type="button" class="swing">Swing on screen</button>
       <div id="clubs" class="clubs" role="group" aria-label="Clubs"></div>
     </section>
+
+    <section class="analytics">
+      <div class="analytics-head">
+        <h2>Your analytics</h2>
+        <button id="toggleAnalytics" type="button">Show</button>
+      </div>
+      <div id="analyticsBody" hidden>
+        <p class="analytics-note">Saved on this phone only. Camera video is not stored.</p>
+        <div id="analyticsStats" class="analytics-stats"></div>
+        <h3>Clubs</h3>
+        <div id="analyticsClubs"></div>
+        <h3>Recent shots</h3>
+        <ol id="analyticsShots"></ol>
+        <button id="clearAnalytics" type="button">Clear analytics</button>
+      </div>
+    </section>
   </main>
   <script src="game.js"></script>
 </body>

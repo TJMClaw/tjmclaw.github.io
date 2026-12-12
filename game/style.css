@@ -147,6 +147,59 @@ canvas {
   padding: 14px;
 }
 
+.analytics {
+  margin-top: 14px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.analytics-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.analytics h2, .analytics h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.analytics h3 { margin-top: 10px; font-size: 14px; }
+
+.analytics-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.analytics-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.analytics-stats div, .club-stat {
+  background: #102016;
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 13px;
+}
+
+.analytics-stats span, .club-stat span {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#analyticsShots {
+  margin: 6px 0 10px;
+  padding-left: 18px;
+  font-size: 13px;
+  color: #e7f0e2;
+}
+
 .live {
   display: grid;
   grid-template-columns: 72px 1fr;

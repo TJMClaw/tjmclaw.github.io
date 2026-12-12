@@ -36,6 +36,93 @@
   let finished = false;
   let animating = false;
   let trail = [];
+  let swingSource = "screen";
+  const analyticsKey = "homeHoleAnalytics";
+
+  function loadAnalytics() {
+    try {
+      const raw = localStorage.getItem(analyticsKey);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && Array.isArray(parsed.shots) && Array.isArray(parsed.rounds)) return parsed;
+    } catch (error) {
+      return { shots: [], rounds: [] };
+    }
+    return { shots: [], rounds: [] };
+  }
+
+  function saveAnalytics(data) {
+    data.shots = data.shots.slice(-200);
+    data.rounds = data.rounds.slice(-50);
+    localStorage.setItem(analyticsKey, JSON.stringify(data));
+  }
+
+  function recordShot(entry) {
+    const data = loadAnalytics();
+    data.shots.push(entry);
+    saveAnalytics(data);
+    renderAnalytics();
+  }
+
+  function recordRound(total) {
+    const data = loadAnalytics();
+    data.rounds.push({ at: Date.now(), strokes: total, result: scoreName(total) });
+    saveAnalytics(data);
+    renderAnalytics();
+  }
+
+  function average(values) {
+    if (!values.length) return 0;
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  }
+
+  function renderAnalytics() {
+    const statsEl = document.getElementById("analyticsStats");
+    const clubsElStats = document.getElementById("analyticsClubs");
+    const shotsEl = document.getElementById("analyticsShots");
+    if (!statsEl) return;
+    const data = loadAnalytics();
+    const shots = data.shots;
+    const rounds = data.rounds;
+    const liveShots = shots.filter((shot) => shot.source !== "screen").length;
+    const penalties = shots.filter((shot) => shot.penalty).length;
+    const putts = shots.filter((shot) => shot.club === "Putter").length;
+    const teeShots = shots.filter((shot) => shot.startLie === "tee" && shot.club !== "Putter");
+    const fairways = teeShots.filter((shot) => shot.lie === "fairway").length;
+    const best = rounds.length ? Math.min.apply(null, rounds.map((round) => round.strokes)) : null;
+    const cards = [
+      ["Shots", String(shots.length)],
+      ["Live swings", String(liveShots)],
+      ["Rounds finished", String(rounds.length)],
+      ["Average score", rounds.length ? average(rounds.map((round) => round.strokes)).toFixed(1) : "—"],
+      ["Best score", best === null ? "—" : String(best)],
+      ["Average power", shots.length ? Math.round(average(shots.map((shot) => shot.power))) + "%" : "—"],
+      ["Average distance", shots.length ? Math.round(average(shots.map((shot) => shot.yards))) + " yd" : "—"],
+      ["Longest shot", shots.length ? Math.max.apply(null, shots.map((shot) => shot.yards)) + " yd" : "—"],
+      ["Fairways hit", teeShots.length ? Math.round((fairways / teeShots.length) * 100) + "%" : "—"],
+      ["Putts", String(putts)],
+      ["Penalties", String(penalties)],
+      ["Holed shots", String(shots.filter((shot) => shot.holed).length)],
+    ];
+    statsEl.innerHTML = cards.map((card) => "<div><span>" + card[0] + "</span><strong>" + card[1] + "</strong></div>").join("");
+
+    const byClub = {};
+    shots.forEach((shot) => {
+      if (!byClub[shot.club]) byClub[shot.club] = [];
+      byClub[shot.club].push(shot);
+    });
+    const clubNames = Object.keys(byClub);
+    clubsElStats.innerHTML = clubNames.length
+      ? clubNames.map((name) => {
+          const list = byClub[name];
+          return "<div class=\"club-stat\"><span>" + name + "</span><strong>" + list.length + (list.length === 1 ? " shot" : " shots") + " · " + Math.round(average(list.map((shot) => shot.yards))) + " yd avg · " + Math.round(average(list.map((shot) => shot.power))) + "% power</strong></div>";
+        }).join("")
+      : "<p class=\"analytics-note\">No club data yet.</p>";
+
+    const recent = shots.slice(-8).reverse();
+    shotsEl.innerHTML = recent.length
+      ? recent.map((shot) => "<li>" + shot.club + " · " + shot.yards + " yd · " + shot.power + "% · " + shot.lie + " · " + shot.source + (shot.penalty ? " · penalty" : "") + "</li>").join("")
+      : "<li>No shots yet.</li>";
+  }
 
   function dist(a, b) {
     return Math.hypot(a.x - b.x, a.y - b.y);
@@ -278,8 +365,9 @@
     return points;
   }
 
-  function swing(powerPercent) {
+  function swing(powerPercent, source) {
     if (animating || finished) return;
+    swingSource = source || "screen";
     const club = selectedClub();
     const chosen = typeof powerPercent === "number" ? powerPercent : Number(powerInput.value);
     const power = Math.max(20, Math.min(100, chosen)) / 100;
@@ -311,7 +399,11 @@
 
     strokes += 1;
     const start = { x: ball.x, y: ball.y };
+    const startLie = lie;
     const path = pathBetween(start, rested, 28);
+    const shotPower = Math.round(power * 100);
+    const shotClub = club.name;
+    const shotSource = swingSource;
 
     animate(path, () => {
       const finalLie = lieAt(ball.x, ball.y);
@@ -319,6 +411,18 @@
       const toPin = dist(ball, hole.pin);
 
       if (finalLie === "water" || finalLie === "out") {
+        recordShot({
+          at: Date.now(),
+          club: shotClub,
+          power: shotPower,
+          yards: yards,
+          lie: finalLie,
+          startLie: startLie,
+          toPin: Math.round(toPin),
+          source: shotSource,
+          penalty: true,
+          holed: false,
+        });
         strokes += 1;
         ball = { x: lastSafe.x, y: lastSafe.y };
         const penalty = finalLie === "water" ? "Into the water." : "Out of bounds.";
@@ -336,11 +440,37 @@
       if (toPin <= 2.2 && (finalLie === "green" || club.id === "putter" || toPin <= 1.2)) {
         finished = true;
         ball = { x: hole.pin.x, y: hole.pin.y };
+        recordShot({
+          at: Date.now(),
+          club: shotClub,
+          power: shotPower,
+          yards: yards,
+          lie: "holed",
+          startLie: startLie,
+          toPin: 0,
+          source: shotSource,
+          penalty: false,
+          holed: true,
+        });
+        recordRound(strokes);
         resultEl.textContent = "Holed out in " + strokes + ". " + scoreName(strokes) + " on this par " + hole.par + ". Last shot: " + club.name + ", " + yards + " yards.";
         updateHud();
         draw();
         return;
       }
+
+      recordShot({
+        at: Date.now(),
+        club: shotClub,
+        power: shotPower,
+        yards: yards,
+        lie: finalLie,
+        startLie: startLie,
+        toPin: Math.round(toPin),
+        source: shotSource,
+        penalty: false,
+        holed: false,
+      });
 
       if (toPin <= 4 && finalLie === "green" && club.id === "putter") {
         resultEl.textContent = "Putt of " + yards + " yards stopped " + toPin.toFixed(1) + " yards from the cup. " + Math.round(toPin) + " yards left.";
@@ -422,7 +552,7 @@
     cooldownUntil = performance.now() + 1800;
     const rounded = Math.round(Math.max(20, Math.min(100, power)));
     setLiveStatus(source + " detected. Power " + rounded + "%.");
-    swing(rounded);
+    swing(rounded, source === "Phone swing" ? "phone" : "camera");
   }
 
   function frameMotion() {
@@ -561,5 +691,20 @@
     draw();
   });
 
+  const analyticsBody = document.getElementById("analyticsBody");
+  const toggleAnalytics = document.getElementById("toggleAnalytics");
+  toggleAnalytics.addEventListener("click", () => {
+    const open = analyticsBody.hidden;
+    analyticsBody.hidden = !open;
+    toggleAnalytics.textContent = open ? "Hide" : "Show";
+    if (open) renderAnalytics();
+  });
+  document.getElementById("clearAnalytics").addEventListener("click", () => {
+    if (!window.confirm("Clear the analytics saved on this phone?")) return;
+    localStorage.removeItem(analyticsKey);
+    renderAnalytics();
+  });
+
   reset();
+  renderAnalytics();
 })();
