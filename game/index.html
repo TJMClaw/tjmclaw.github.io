@@ -23,9 +23,20 @@
       <div><span>Lie</span><strong id="lie">Tee</strong></div>
     </section>
 
-    <canvas id="course" width="390" height="370" aria-label="Golf hole"></canvas>
+    <canvas id="course" width="390" height="246" aria-label="Golf hole"></canvas>
 
-    <p id="result" class="result">Aim, set the power, and swing. This hole uses sample terrain.</p>
+    <p id="result" class="result">Aim, start live swing, and swing for real. This hole uses sample terrain.</p>
+
+    <section class="live">
+      <video id="camera" playsinline muted autoplay></video>
+      <div class="live-copy">
+        <div class="live-actions">
+          <button id="startLive" type="button">Start live swing</button>
+          <button id="flipCamera" type="button">Flip camera</button>
+        </div>
+        <p id="liveStatus">Start live swing, stand where the camera can see you, then swing. You can also swing the phone.</p>
+      </div>
+    </section>
 
     <section class="controls">
       <div class="aim-row">
@@ -39,7 +50,7 @@
         <input id="power" type="range" min="20" max="100" value="85">
       </label>
 
-      <button id="swing" type="button" class="swing">Swing</button>
+      <button id="swing" type="button" class="swing">Swing on screen</button>
       <div id="clubs" class="clubs" role="group" aria-label="Clubs"></div>
     </section>
   </main>
