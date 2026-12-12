@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "golfkit": {
+      "url": "https://api.golfkit.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:GOLFKIT_API_KEY}"
+      }
+    }
+  }
+}

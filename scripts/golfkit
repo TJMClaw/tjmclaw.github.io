@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Call a GolfKit REST tool using GOLFKIT_API_KEY. Prints the JSON response to stdout."""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+BASE = "https://api.golfkit.dev/v1/tools"
+
+
+def usage() -> None:
+    sys.stderr.write(
+        "Usage:\n"
+        "  scripts/golfkit catalog\n"
+        "  scripts/golfkit status\n"
+        "  scripts/golfkit call <tool> [json-arguments]\n"
+    )
+
+
+def request(method: str, url: str, body: dict | None = None, auth: bool = True) -> tuple[int, dict, dict]:
+    headers = {"Accept": "application/json"}
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode()
+    if auth:
+        key = os.environ.get("GOLFKIT_API_KEY", "").strip()
+        if not key:
+            sys.stderr.write(
+                "GOLFKIT_API_KEY is not set. Create a key at https://golfkit.dev/app and save it as GOLFKIT_API_KEY.\n"
+            )
+            sys.exit(2)
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            raw = res.read().decode()
+            return res.status, dict(res.headers), json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as err:
+        raw = err.read().decode()
+        try:
+            payload = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            payload = {"error": {"code": "http_error", "message": raw[:500]}}
+        return err.code, dict(err.headers), payload
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2 or argv[1] in {"-h", "--help"}:
+        usage()
+        return 1
+
+    command = argv[1]
+    if command == "catalog":
+        status, _, payload = request("GET", "https://api.golfkit.dev/v1/tools", auth=False)
+        tools = payload.get("tools", []) if isinstance(payload, dict) else []
+        summary = [
+            {
+                "name": tool.get("name"),
+                "price": tool.get("price"),
+                "group": tool.get("group"),
+            }
+            for tool in tools
+        ]
+        json.dump({"status": status, "count": len(summary), "tools": summary}, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 0 if status == 200 else 1
+
+    if command == "status":
+        key_set = bool(os.environ.get("GOLFKIT_API_KEY", "").strip())
+        status, _, payload = request("GET", "https://api.golfkit.dev/v1/tools", auth=False)
+        init_body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "golfkit-setup", "version": "1.0"},
+                },
+            }
+        ).encode()
+        init_req = urllib.request.Request(
+            "https://api.golfkit.dev/mcp",
+            data=init_body,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(init_req, timeout=30) as res:
+            init = json.loads(res.read().decode())
+        server = init.get("result", {}).get("serverInfo", {})
+        report = {
+            "apiKeySet": key_set,
+            "catalogStatus": status,
+            "toolCount": len(payload.get("tools", [])) if isinstance(payload, dict) else 0,
+            "mcpServer": server.get("title") or server.get("name"),
+            "mcpUrl": "https://api.golfkit.dev/mcp",
+        }
+        if key_set:
+            bal_status, headers, balance = request("POST", f"{BASE}/get_balance", {})
+            report["balanceStatus"] = bal_status
+            report["balance"] = balance
+            report["costMicros"] = headers.get("X-Grassy-Cost-Micro") or headers.get("x-grassy-cost-micro")
+        json.dump(report, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 0
+
+    if command == "call":
+        if len(argv) < 3:
+            usage()
+            return 1
+        tool = argv[2]
+        if not tool.replace("_", "").isalnum():
+            sys.stderr.write("Tool name must be letters, numbers, and underscores.\n")
+            return 1
+        args = {}
+        if len(argv) >= 4:
+            args = json.loads(argv[3])
+            if not isinstance(args, dict):
+                sys.stderr.write("Arguments must be a JSON object.\n")
+                return 1
+        status, _, payload = request("POST", f"{BASE}/{tool}", args)
+        json.dump(payload, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 0 if status < 400 else 1
+
+    usage()
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
