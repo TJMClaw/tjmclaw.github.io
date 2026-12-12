@@ -36,6 +36,93 @@
   let finished = false;
   let animating = false;
   let trail = [];
+  let swingSource = "screen";
+  const analyticsKey = "homeHoleAnalytics";
+
+  function loadAnalytics() {
+    try {
+      const raw = localStorage.getItem(analyticsKey);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && Array.isArray(parsed.shots) && Array.isArray(parsed.rounds)) return parsed;
+    } catch (error) {
+      return { shots: [], rounds: [] };
+    }
+    return { shots: [], rounds: [] };
+  }
+
+  function saveAnalytics(data) {
+    data.shots = data.shots.slice(-200);
+    data.rounds = data.rounds.slice(-50);
+    localStorage.setItem(analyticsKey, JSON.stringify(data));
+  }
+
+  function recordShot(entry) {
+    const data = loadAnalytics();
+    data.shots.push(entry);
+    saveAnalytics(data);
+    renderAnalytics();
+  }
+
+  function recordRound(total) {
+    const data = loadAnalytics();
+    data.rounds.push({ at: Date.now(), strokes: total, result: scoreName(total) });
+    saveAnalytics(data);
+    renderAnalytics();
+  }
+
+  function average(values) {
+    if (!values.length) return 0;
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  }
+
+  function renderAnalytics() {
+    const statsEl = document.getElementById("analyticsStats");
+    const clubsElStats = document.getElementById("analyticsClubs");
+    const shotsEl = document.getElementById("analyticsShots");
+    if (!statsEl) return;
+    const data = loadAnalytics();
+    const shots = data.shots;
+    const rounds = data.rounds;
+    const liveShots = shots.filter((shot) => shot.source !== "screen").length;
+    const penalties = shots.filter((shot) => shot.penalty).length;
+    const putts = shots.filter((shot) => shot.club === "Putter").length;
+    const teeShots = shots.filter((shot) => shot.startLie === "tee" && shot.club !== "Putter");
+    const fairways = teeShots.filter((shot) => shot.lie === "fairway").length;
+    const best = rounds.length ? Math.min.apply(null, rounds.map((round) => round.strokes)) : null;
+    const cards = [
+      ["Shots", String(shots.length)],
+      ["Live swings", String(liveShots)],
+      ["Rounds finished", String(rounds.length)],
+      ["Average score", rounds.length ? average(rounds.map((round) => round.strokes)).toFixed(1) : "—"],
+      ["Best score", best === null ? "—" : String(best)],
+      ["Average power", shots.length ? Math.round(average(shots.map((shot) => shot.power))) + "%" : "—"],
+      ["Average distance", shots.length ? Math.round(average(shots.map((shot) => shot.yards))) + " yd" : "—"],
+      ["Longest shot", shots.length ? Math.max.apply(null, shots.map((shot) => shot.yards)) + " yd" : "—"],
+      ["Fairways hit", teeShots.length ? Math.round((fairways / teeShots.length) * 100) + "%" : "—"],
+      ["Putts", String(putts)],
+      ["Penalties", String(penalties)],
+      ["Holed shots", String(shots.filter((shot) => shot.holed).length)],
+    ];
+    statsEl.innerHTML = cards.map((card) => "<div><span>" + card[0] + "</span><strong>" + card[1] + "</strong></div>").join("");
+
+    const byClub = {};
+    shots.forEach((shot) => {
+      if (!byClub[shot.club]) byClub[shot.club] = [];
+      byClub[shot.club].push(shot);
+    });
+    const clubNames = Object.keys(byClub);
+    clubsElStats.innerHTML = clubNames.length
+      ? clubNames.map((name) => {
+          const list = byClub[name];
+          return "<div class=\"club-stat\"><span>" + name + "</span><strong>" + list.length + (list.length === 1 ? " shot" : " shots") + " · " + Math.round(average(list.map((shot) => shot.yards))) + " yd avg · " + Math.round(average(list.map((shot) => shot.power))) + "% power</strong></div>";
+        }).join("")
+      : "<p class=\"analytics-note\">No club data yet.</p>";
+
+    const recent = shots.slice(-8).reverse();
+    shotsEl.innerHTML = recent.length
+      ? recent.map((shot) => "<li>" + shot.club + " · " + shot.yards + " yd · " + shot.power + "% · " + shot.lie + " · " + shot.source + (shot.penalty ? " · penalty" : "") + "</li>").join("")
+      : "<li>No shots yet.</li>";
+  }
 
   function dist(a, b) {
     return Math.hypot(a.x - b.x, a.y - b.y);
@@ -278,10 +365,13 @@
     return points;
   }
 
-  function swing() {
+  function swing(powerPercent, source) {
     if (animating || finished) return;
+    swingSource = source || "screen";
     const club = selectedClub();
-    const power = Number(powerInput.value) / 100;
+    const chosen = typeof powerPercent === "number" ? powerPercent : Number(powerInput.value);
+    const power = Math.max(20, Math.min(100, chosen)) / 100;
+    powerInput.value = String(Math.round(power * 100));
     const lie = lieAt(ball.x, ball.y);
     let carry = club.carry * power;
     if (lie === "rough") carry *= 0.82;
@@ -309,7 +399,11 @@
 
     strokes += 1;
     const start = { x: ball.x, y: ball.y };
+    const startLie = lie;
     const path = pathBetween(start, rested, 28);
+    const shotPower = Math.round(power * 100);
+    const shotClub = club.name;
+    const shotSource = swingSource;
 
     animate(path, () => {
       const finalLie = lieAt(ball.x, ball.y);
@@ -317,6 +411,18 @@
       const toPin = dist(ball, hole.pin);
 
       if (finalLie === "water" || finalLie === "out") {
+        recordShot({
+          at: Date.now(),
+          club: shotClub,
+          power: shotPower,
+          yards: yards,
+          lie: finalLie,
+          startLie: startLie,
+          toPin: Math.round(toPin),
+          source: shotSource,
+          penalty: true,
+          holed: false,
+        });
         strokes += 1;
         ball = { x: lastSafe.x, y: lastSafe.y };
         const penalty = finalLie === "water" ? "Into the water." : "Out of bounds.";
@@ -334,11 +440,37 @@
       if (toPin <= 2.2 && (finalLie === "green" || club.id === "putter" || toPin <= 1.2)) {
         finished = true;
         ball = { x: hole.pin.x, y: hole.pin.y };
+        recordShot({
+          at: Date.now(),
+          club: shotClub,
+          power: shotPower,
+          yards: yards,
+          lie: "holed",
+          startLie: startLie,
+          toPin: 0,
+          source: shotSource,
+          penalty: false,
+          holed: true,
+        });
+        recordRound(strokes);
         resultEl.textContent = "Holed out in " + strokes + ". " + scoreName(strokes) + " on this par " + hole.par + ". Last shot: " + club.name + ", " + yards + " yards.";
         updateHud();
         draw();
         return;
       }
+
+      recordShot({
+        at: Date.now(),
+        club: shotClub,
+        power: shotPower,
+        yards: yards,
+        lie: finalLie,
+        startLie: startLie,
+        toPin: Math.round(toPin),
+        source: shotSource,
+        penalty: false,
+        holed: false,
+      });
 
       if (toPin <= 4 && finalLie === "green" && club.id === "putter") {
         resultEl.textContent = "Putt of " + yards + " yards stopped " + toPin.toFixed(1) + " yards from the cup. " + Math.round(toPin) + " yards left.";
@@ -365,7 +497,7 @@
     animating = false;
     trail = [];
     powerInput.value = "85";
-    resultEl.textContent = "Aim, set the power, and swing. This hole uses sample terrain.";
+    resultEl.textContent = "Aim, start live swing, and swing for real. This hole uses sample terrain.";
     renderClubs();
     updateHud();
     draw();
@@ -385,7 +517,162 @@
     updateHud();
     draw();
   });
-  swingBtn.addEventListener("click", swing);
+  swingBtn.addEventListener("click", () => swing());
+
+  const cameraEl = document.getElementById("camera");
+  const liveStatus = document.getElementById("liveStatus");
+  const startLiveBtn = document.getElementById("startLive");
+  const flipCameraBtn = document.getElementById("flipCamera");
+  const sampleCanvas = document.createElement("canvas");
+  sampleCanvas.width = 64;
+  sampleCanvas.height = 84;
+  const sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+
+  let cameraStream = null;
+  let facingMode = "user";
+  let previousFrame = null;
+  let watching = false;
+  let cameraReadyAt = 0;
+  let quietBeforeArm = 0;
+  let swingArmed = false;
+  let swingPeak = 0;
+  let quietFrames = 0;
+  let cooldownUntil = 0;
+  let motionArmed = false;
+  let motionPeak = 0;
+  let lastMotion = 0;
+  let motionArmedAt = 0;
+
+  function setLiveStatus(text) {
+    liveStatus.textContent = text;
+  }
+
+  function playLiveSwing(power, source) {
+    if (performance.now() < cooldownUntil || animating || finished) return;
+    cooldownUntil = performance.now() + 1800;
+    const rounded = Math.round(Math.max(20, Math.min(100, power)));
+    setLiveStatus(source + " detected. Power " + rounded + "%.");
+    swing(rounded, source === "Phone swing" ? "phone" : "camera");
+  }
+
+  function frameMotion() {
+    if (!watching || cameraEl.readyState < 2) {
+      requestAnimationFrame(frameMotion);
+      return;
+    }
+    sampleCtx.drawImage(cameraEl, 0, 0, sampleCanvas.width, sampleCanvas.height);
+    const frame = sampleCtx.getImageData(0, 0, sampleCanvas.width, sampleCanvas.height).data;
+    if (previousFrame) {
+      let total = 0;
+      for (let i = 0; i < frame.length; i += 4) {
+        const now = frame[i] * 0.3 + frame[i + 1] * 0.59 + frame[i + 2] * 0.11;
+        const before = previousFrame[i] * 0.3 + previousFrame[i + 1] * 0.59 + previousFrame[i + 2] * 0.11;
+        total += Math.abs(now - before);
+      }
+      const score = total / (frame.length / 4);
+      if (!swingArmed && score < 8) quietBeforeArm += 1;
+      else if (!swingArmed && score >= 8) quietBeforeArm = 0;
+
+      const ready = performance.now() >= cameraReadyAt && quietBeforeArm >= 8;
+      if (!swingArmed && ready && score > 16 && performance.now() >= cooldownUntil && !animating && !finished) {
+        swingArmed = true;
+        swingPeak = score;
+        quietFrames = 0;
+        quietBeforeArm = 0;
+        setLiveStatus("Swing started. Follow through.");
+      } else if (swingArmed) {
+        swingPeak = Math.max(swingPeak, score);
+        if (score < 9) quietFrames += 1;
+        else quietFrames = 0;
+        if (quietFrames >= 4 || swingPeak > 0 && quietFrames >= 3) {
+          const power = 32 + Math.min(68, swingPeak * 1.8);
+          swingArmed = false;
+          quietFrames = 0;
+          playLiveSwing(power, "Camera swing");
+        }
+      }
+    }
+    previousFrame = new Uint8ClampedArray(frame);
+    requestAnimationFrame(frameMotion);
+  }
+
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setLiveStatus("This browser cannot open the camera. Swing on screen still works.");
+      return false;
+    }
+    if (cameraStream) {
+      cameraStream.getTracks().forEach((track) => track.stop());
+    }
+    try {
+      cameraStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: facingMode, width: { ideal: 480 }, height: { ideal: 640 } },
+      });
+      cameraEl.srcObject = cameraStream;
+      await cameraEl.play();
+      previousFrame = null;
+      watching = true;
+      cameraReadyAt = performance.now() + 1500;
+      quietBeforeArm = 0;
+      swingArmed = false;
+      setLiveStatus("Camera is on. Stand still in view, then swing. A faster swing hits farther.");
+      return true;
+    } catch (error) {
+      watching = false;
+      setLiveStatus("Camera permission was not granted. You can swing the phone, or use Swing on screen.");
+      return false;
+    }
+  }
+
+  function onMotion(event) {
+    const reading = event.accelerationIncludingGravity || event.acceleration;
+    if (!reading) return;
+    const magnitude = Math.hypot(reading.x || 0, reading.y || 0, reading.z || 0);
+    const change = Math.abs(magnitude - lastMotion);
+    lastMotion = magnitude;
+    const force = Math.max(magnitude, change * 2);
+    if (!motionArmed && force > 18 && performance.now() >= cooldownUntil && !animating && !finished) {
+      motionArmed = true;
+      motionPeak = force;
+      motionArmedAt = performance.now();
+      setLiveStatus("Phone swing started.");
+      return;
+    }
+    if (!motionArmed) return;
+    motionPeak = Math.max(motionPeak, force);
+    if (force < 13 || performance.now() - motionArmedAt > 900) {
+      const power = 30 + Math.min(70, (motionPeak - 16) * 4);
+      motionArmed = false;
+      playLiveSwing(power, "Phone swing");
+    }
+  }
+
+  async function startLive() {
+    startLiveBtn.disabled = true;
+    if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+      try {
+        const permission = await DeviceMotionEvent.requestPermission();
+        if (permission === "granted") window.addEventListener("devicemotion", onMotion);
+      } catch (error) {
+        setLiveStatus("Phone motion permission was not granted.");
+      }
+    } else if (typeof DeviceMotionEvent !== "undefined") {
+      window.addEventListener("devicemotion", onMotion);
+    }
+    const cameraOn = await startCamera();
+    startLiveBtn.disabled = false;
+    startLiveBtn.textContent = cameraOn ? "Live swing on" : "Start live swing";
+  }
+
+  startLiveBtn.addEventListener("click", startLive);
+  flipCameraBtn.addEventListener("click", async () => {
+    facingMode = facingMode === "user" ? "environment" : "user";
+    cameraEl.style.transform = facingMode === "user" ? "scaleX(-1)" : "none";
+    if (cameraStream && watching) await startCamera();
+    else setLiveStatus("The camera is not on. Tap Start live swing, then flip the camera.");
+  });
+  requestAnimationFrame(frameMotion);
   document.getElementById("reset").addEventListener("click", reset);
 
   canvas.addEventListener("pointerdown", (event) => {
@@ -404,5 +691,20 @@
     draw();
   });
 
+  const analyticsBody = document.getElementById("analyticsBody");
+  const toggleAnalytics = document.getElementById("toggleAnalytics");
+  toggleAnalytics.addEventListener("click", () => {
+    const open = analyticsBody.hidden;
+    analyticsBody.hidden = !open;
+    toggleAnalytics.textContent = open ? "Hide" : "Show";
+    if (open) renderAnalytics();
+  });
+  document.getElementById("clearAnalytics").addEventListener("click", () => {
+    if (!window.confirm("Clear the analytics saved on this phone?")) return;
+    localStorage.removeItem(analyticsKey);
+    renderAnalytics();
+  });
+
   reset();
+  renderAnalytics();
 })();
