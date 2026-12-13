@@ -22,11 +22,34 @@
     { id: "putter", name: "Putter", carry: 28 },
   ];
 
-  const hole = {
-    par: 4,
-    tee: { x: 0, y: 8 },
-    pin: { x: 6, y: 348 },
-  };
+  const course = [
+    { number: 1, par: 4, length: 340 },
+    { number: 2, par: 3, length: 165 },
+    { number: 3, par: 5, length: 480 },
+    { number: 4, par: 4, length: 390 },
+    { number: 5, par: 3, length: 142 },
+    { number: 6, par: 4, length: 355 },
+    { number: 7, par: 5, length: 510 },
+    { number: 8, par: 4, length: 372 },
+    { number: 9, par: 4, length: 405 },
+  ];
+
+  function makeHole(def) {
+    return {
+      number: def.number,
+      par: def.par,
+      length: def.length,
+      tee: { x: 0, y: 8 },
+      pin: { x: 6, y: 8 + def.length },
+    };
+  }
+
+  let holeIndex = 0;
+  let hole = makeHole(course[0]);
+  let scores = course.map(() => null);
+  let ballHeight = 0;
+  let lastShot = null;
+  let cameraOrigin = null;
 
   let ball = { x: hole.tee.x, y: hole.tee.y };
   let lastSafe = { x: ball.x, y: ball.y };
@@ -129,14 +152,15 @@
   }
 
   function lieAt(x, y) {
-    if (y < -8 || y > 390 || Math.abs(x) > 48) return "out";
-    if (x > 14 && x < 34 && y > 150 && y < 188) return "water";
-    if (Math.hypot(x + 10, y - 318) < 9) return "bunker";
-    if (Math.hypot(x - 16, y - 332) < 8) return "bunker";
+    const scale = hole.length / 340;
+    if (y < -8 || y > hole.pin.y + 42 || Math.abs(x) > 48) return "out";
+    if (x > 14 && x < 34 && y > 150 * scale && y < 188 * scale) return "water";
+    if (Math.hypot(x + 10, y - (hole.pin.y - 30)) < 9) return "bunker";
+    if (Math.hypot(x - 16, y - (hole.pin.y - 16)) < 8) return "bunker";
     if (Math.hypot((x - hole.pin.x) / 16, (y - hole.pin.y) / 18) < 1) return "green";
     if (y < 22 && Math.abs(x) < 10) return "tee";
     const fairwayCenter = Math.sin(y / 70) * 6;
-    if (y > 18 && y < 328 && Math.abs(x - fairwayCenter) < 13) return "fairway";
+    if (y > 18 && y < hole.pin.y - 20 && Math.abs(x - fairwayCenter) < 13) return "fairway";
     return "rough";
   }
 
@@ -185,8 +209,31 @@
     });
   }
 
+  function renderScorecard() {
+    const board = document.getElementById("scorecard");
+    board.innerHTML = course.map((item, index) => {
+      const score = scores[index];
+      return "<div class=\"scorecard-hole\"><span>" + item.number + "</span><strong>" + (score === null ? "–" : score) + "</strong><span>P" + item.par + "</span></div>";
+    }).join("");
+    const played = scores.filter((score) => score !== null);
+    const total = played.reduce((sum, score) => sum + score, 0);
+    const parPlayed = course.filter((_, index) => scores[index] !== null).reduce((sum, item) => sum + item.par, 0);
+    const roundEl = document.getElementById("roundTotal");
+    if (!played.length) roundEl.textContent = "Round: in progress";
+    else if (played.length < course.length) roundEl.textContent = "Thru " + played.length + ": " + total + " (" + (total - parPlayed >= 0 ? "+" : "") + (total - parPlayed) + ")";
+    else roundEl.textContent = "Round: " + total + " (" + (total - parPlayed >= 0 ? "+" : "") + (total - parPlayed) + ")";
+  }
+
+  function showMetrics(shot) {
+    document.getElementById("carry").textContent = shot ? shot.carry + " yd" : "—";
+    document.getElementById("total").textContent = shot ? shot.total + " yd" : "—";
+    document.getElementById("offline").textContent = shot ? shot.offline : "—";
+    document.getElementById("apex").textContent = shot ? shot.apex + " ft" : "—";
+  }
+
   function updateHud() {
     const lie = finished ? "holed" : lieAt(ball.x, ball.y);
+    document.getElementById("holeLabel").textContent = hole.number + " · Par " + hole.par;
     strokesEl.textContent = String(strokes);
     toPinEl.textContent = Math.round(dist(ball, hole.pin)) + " yd";
     lieEl.textContent = lieName(lie);
@@ -204,7 +251,91 @@
     return { x: sx, y: sy };
   }
 
+  function project(x, y, z) {
+    const origin = cameraOrigin || ball;
+    const dx = x - origin.x;
+    const dy = y - origin.y;
+    const heading = headingToPin();
+    const forward = dx * Math.sin(heading) + dy * Math.cos(heading);
+    const side = dx * Math.cos(heading) - dy * Math.sin(heading);
+    const depth = Math.max(8, forward + 18);
+    const scale = 220 / depth;
+    return {
+      x: canvas.width / 2 + side * scale * 1.6,
+      y: canvas.height * 0.42 + 150 / depth * 18 - (z || 0) * scale * 0.9,
+      scale: scale,
+    };
+  }
+
   function draw() {
+    const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    sky.addColorStop(0, "#7eb6e8");
+    sky.addColorStop(0.45, "#c5e4f7");
+    sky.addColorStop(0.46, "#2f6d3c");
+    sky.addColorStop(1, "#1d4a2c");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = "#3f8f4e";
+    ctx.beginPath();
+    ctx.moveTo(canvas.width * 0.34, canvas.height * 0.46);
+    ctx.lineTo(canvas.width * 0.66, canvas.height * 0.46);
+    ctx.lineTo(canvas.width * 0.92, canvas.height);
+    ctx.lineTo(canvas.width * 0.08, canvas.height);
+    ctx.closePath();
+    ctx.fill();
+
+    const pinView = project(hole.pin.x, hole.pin.y, 0);
+    if (pinView.y > 20 && pinView.y < canvas.height) {
+      ctx.fillStyle = "#6fbf62";
+      ctx.beginPath();
+      ctx.ellipse(pinView.x, pinView.y, Math.max(10, pinView.scale * 16), Math.max(4, pinView.scale * 7), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#f4f7f2";
+      ctx.beginPath();
+      ctx.moveTo(pinView.x, pinView.y);
+      ctx.lineTo(pinView.x, pinView.y - Math.max(12, pinView.scale * 18));
+      ctx.stroke();
+      ctx.fillStyle = "#d64545";
+      ctx.fillRect(pinView.x, pinView.y - Math.max(12, pinView.scale * 18), 8, 5);
+    }
+
+    const water = project(24, 169 * (hole.length / 340), 0);
+    ctx.fillStyle = "#2d6f9e";
+    ctx.beginPath();
+    ctx.ellipse(water.x, water.y, Math.max(8, water.scale * 10), Math.max(3, water.scale * 5), 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (!finished && !animating) {
+      ctx.strokeStyle = "#f0c14a";
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(canvas.width / 2, canvas.height - 28);
+      ctx.lineTo(canvas.width / 2 + aimOffset * 2.2, canvas.height * 0.52);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (trail.length > 1) {
+      ctx.strokeStyle = "rgba(255,255,255,0.85)";
+      ctx.beginPath();
+      trail.forEach((point, index) => {
+        const p = project(point.x, point.y, point.z || 0);
+        if (index === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.stroke();
+    }
+
+    const ballView = animating ? project(ball.x, ball.y, ballHeight) : { x: canvas.width / 2, y: canvas.height - 28 };
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(ballView.x, ballView.y, animating ? 4 : 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.9)";
+    ctx.font = "12px system-ui";
+    ctx.fillText(Math.round(dist(ball, hole.pin)) + " yd to pin", 12, 20);
+    return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "#245c34";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -333,33 +464,38 @@
 
   function animate(path, done) {
     animating = true;
+    cameraOrigin = { x: ball.x, y: ball.y };
     updateHud();
     const start = performance.now();
-    const duration = Math.min(1400, 400 + path.length * 8);
+    const duration = Math.min(1800, 500 + path.length * 10);
     function frame(now) {
       const t = Math.min(1, (now - start) / duration);
       const index = Math.min(path.length - 1, Math.floor(t * (path.length - 1)));
       ball = { x: path[index].x, y: path[index].y };
+      ballHeight = path[index].z || 0;
       trail = path.slice(0, index + 1);
       draw();
       if (t < 1) requestAnimationFrame(frame);
       else {
         ball = { x: path[path.length - 1].x, y: path[path.length - 1].y };
-        animating = false;
-        done();
+        ballHeight = 0;
+    cameraOrigin = null;
+    trail = [];
+    animating = false;
+    done();
       }
     }
     requestAnimationFrame(frame);
   }
 
-  function pathBetween(from, to, steps) {
+  function pathBetween(from, to, steps, apex) {
     const points = [];
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      const lift = Math.sin(t * Math.PI) * 0;
       points.push({
         x: from.x + (to.x - from.x) * t,
-        y: from.y + (to.y - from.y) * t + lift,
+        y: from.y + (to.y - from.y) * t,
+        z: Math.sin(t * Math.PI) * (apex || 0),
       });
     }
     return points;
@@ -400,7 +536,10 @@
     strokes += 1;
     const start = { x: ball.x, y: ball.y };
     const startLie = lie;
-    const path = pathBetween(start, rested, 28);
+    const apex = club.id === "putter" ? 1 : Math.round(carry * 0.16);
+    const path = pathBetween(start, rested, 36, apex);
+    const carryYards = Math.round(carry);
+    const heading = Math.atan2(hole.pin.x - start.x, hole.pin.y - start.y);
     const shotPower = Math.round(power * 100);
     const shotClub = club.name;
     const shotSource = swingSource;
@@ -409,6 +548,14 @@
       const finalLie = lieAt(ball.x, ball.y);
       const yards = Math.round(dist(start, ball));
       const toPin = dist(ball, hole.pin);
+      const offlineYards = (ball.x - start.x) * Math.cos(heading) - (ball.y - start.y) * Math.sin(heading);
+      lastShot = {
+        carry: carryYards,
+        total: yards,
+        offline: (offlineYards >= 0 ? Math.abs(offlineYards).toFixed(1) + " yd right" : Math.abs(offlineYards).toFixed(1) + " yd left"),
+        apex: apex,
+      };
+      showMetrics(lastShot);
 
       if (finalLie === "water" || finalLie === "out") {
         recordShot({
@@ -453,7 +600,16 @@
           holed: true,
         });
         recordRound(strokes);
-        resultEl.textContent = "Holed out in " + strokes + ". " + scoreName(strokes) + " on this par " + hole.par + ". Last shot: " + club.name + ", " + yards + " yards.";
+        scores[holeIndex] = strokes;
+        renderScorecard();
+        const nextBtn = document.getElementById("nextHole");
+        nextBtn.hidden = false;
+        nextBtn.textContent = holeIndex < course.length - 1 ? "Next hole" : "Play again";
+        const played = scores.filter((score) => score !== null);
+        const roundNote = holeIndex === course.length - 1
+          ? " Round total " + played.reduce((sum, score) => sum + score, 0) + "."
+          : " Tap Next hole to continue.";
+        resultEl.textContent = "Holed out in " + strokes + ". " + scoreName(strokes) + " on this par " + hole.par + ". Last shot: " + club.name + ", " + yards + " yards." + roundNote;
         updateHud();
         draw();
         return;
@@ -487,20 +643,35 @@
     });
   }
 
-  function reset() {
+  function startHole(index) {
+    holeIndex = index;
+    hole = makeHole(course[index]);
     ball = { x: hole.tee.x, y: hole.tee.y };
     lastSafe = { x: ball.x, y: ball.y };
     strokes = 0;
     aimOffset = 0;
-    clubId = "driver";
+    clubId = hole.par === 3 ? "iron7" : "driver";
     finished = false;
     animating = false;
     trail = [];
+    ballHeight = 0;
+    cameraOrigin = null;
     powerInput.value = "85";
-    resultEl.textContent = "Aim, start live swing, and swing for real. This hole uses sample terrain.";
+    document.getElementById("nextHole").hidden = true;
+    showMetrics(null);
+    resultEl.textContent = "Hole " + hole.number + ", par " + hole.par + ", " + hole.length + " yards. Aim, then swing.";
     renderClubs();
     updateHud();
     draw();
+  }
+
+  function reset() {
+    scores = course.map(() => null);
+    lastShot = null;
+    showMetrics(null);
+    renderScorecard();
+    startHole(0);
+    resultEl.textContent = "Aim, start live swing, and swing for real. This round uses a sample course.";
   }
 
   document.getElementById("aimLeft").addEventListener("click", () => {
@@ -679,16 +850,15 @@
     if (animating || finished) return;
     const rect = canvas.getBoundingClientRect();
     const x = ((event.clientX - rect.left) / rect.width) * canvas.width;
-    const ballPos = worldToScreen(ball.x, ball.y);
-    const pinPos = worldToScreen(hole.pin.x, hole.pin.y);
-    const targetAngle = Math.atan2(x - ballPos.x, ballPos.y - (event.clientY - rect.top) / rect.height * canvas.height);
-    const pinAngle = Math.atan2(pinPos.x - ballPos.x, ballPos.y - pinPos.y);
-    let offset = ((targetAngle - pinAngle) * 180) / Math.PI;
-    if (offset > 180) offset -= 360;
-    if (offset < -180) offset += 360;
-    aimOffset = Math.max(-40, Math.min(40, Math.round(offset)));
+    const offset = Math.round(((x - canvas.width / 2) / canvas.width) * 80);
+    aimOffset = Math.max(-40, Math.min(40, offset));
     updateHud();
     draw();
+  });
+
+  document.getElementById("nextHole").addEventListener("click", () => {
+    if (holeIndex < course.length - 1) startHole(holeIndex + 1);
+    else reset();
   });
 
   const analyticsBody = document.getElementById("analyticsBody");

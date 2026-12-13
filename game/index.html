@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Home Hole</title>
+  <title>Home Simulator</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main>
     <header>
       <div>
-        <p class="eyebrow">Sample terrain</p>
-        <h1>Home Hole</h1>
+        <p class="eyebrow">Sample course</p>
+        <h1>Home Simulator</h1>
       </div>
       <button id="reset" type="button">New round</button>
     </header>
@@ -23,9 +23,17 @@
       <div><span>Lie</span><strong id="lie">Tee</strong></div>
     </section>
 
-    <canvas id="course" width="390" height="246" aria-label="Golf hole"></canvas>
+    <canvas id="course" width="390" height="250" aria-label="Golf simulator view"></canvas>
 
-    <p id="result" class="result">Aim, start live swing, and swing for real. This hole uses sample terrain.</p>
+    <section class="metrics" aria-live="polite">
+      <div><span>Carry</span><strong id="carry">—</strong></div>
+      <div><span>Total</span><strong id="total">—</strong></div>
+      <div><span>Offline</span><strong id="offline">—</strong></div>
+      <div><span>Apex</span><strong id="apex">—</strong></div>
+    </section>
+
+    <p id="result" class="result">Aim, start live swing, and swing for real. This round uses a sample course.</p>
+    <button id="nextHole" type="button" hidden>Next hole</button>
 
     <section class="live">
       <video id="camera" playsinline muted autoplay></video>
@@ -52,6 +60,12 @@
 
       <button id="swing" type="button" class="swing">Swing on screen</button>
       <div id="clubs" class="clubs" role="group" aria-label="Clubs"></div>
+    </section>
+
+    <section class="scorecard">
+      <h2>Scorecard</h2>
+      <div id="scorecard"></div>
+      <p id="roundTotal">Round: in progress</p>
     </section>
 
     <section class="analytics">
